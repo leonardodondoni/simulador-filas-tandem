@@ -5,8 +5,9 @@
  */
 class Fila
 {
+    private int $id;
     private int $Server;
-    private int $Capacity;
+    private ?int $Capacity;
     private float $MinArrival;
     private float $MaxArrival;
     private float $MinService;
@@ -15,17 +16,30 @@ class Fila
     private int $Loss;
     private array $Times;
 
-    public function __construct(int $servers, int $capacity, float $minArrival, float $maxArrival, float $minService, float $maxService)
+    public function __construct(int $id, int $servers, ?int $capacity, float $minService, float $maxService)
     {
+        $this->id = $id;
         $this->Server = $servers;
         $this->Capacity = $capacity;
-        $this->MinArrival = $minArrival;
-        $this->MaxArrival = $maxArrival;
         $this->MinService = $minService;
         $this->MaxService = $maxService;
         $this->Customers = 0;
         $this->Loss = 0;
-        $this->Times = array_fill(0, $capacity + 1, 0.0);
+        $size = $capacity ?? 100;
+        $this->Times = array_fill(0, $size + 1, 0.0);
+    }
+
+    public function getId(): int
+    {
+        return $this->id;
+    }
+
+    public function isCapacityFull(): bool
+    {
+        if ($this->Capacity === null) {
+            return false;
+        }
+        return $this->Customers >= $this->Capacity;
     }
 
     public function Status(): int
@@ -55,7 +69,7 @@ class Fila
 
     public function In(): void
     {
-        if ($this->Customers < $this->Capacity) {
+        if (!$this->isCapacityFull()) {
             $this->Customers++;
         }
     }
@@ -74,13 +88,15 @@ class Fila
 
     public function generateServiceTime(): float
     {
-        return $this->generateRandomFloat($this->MinService, $this->MaxService);
+        return self::generateRandomFloat($this->MinService, $this->MaxService);
     }
 
     public function accumulateTime(float $timeDelta): void
     {
-        if (isset($this->Times[$this->Customers])) {
+        if (array_key_exists($this->Customers, $this->Times)) {
             $this->Times[$this->Customers] += $timeDelta;
+        } else {
+            $this->Times[$this->Customers] = $timeDelta;
         }
     }
 
@@ -89,7 +105,7 @@ class Fila
         return $this->Times;
     }
 
-    private function generateRandomFloat(float $min, float $max): float
+    public static function generateRandomFloat(float $min, float $max): float
     {
         return $min + mt_rand() / mt_getrandmax() * ($max - $min);
     }

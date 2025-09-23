@@ -4,106 +4,128 @@ require_once 'Evento.php';
 require_once 'Escalonador.php';
 require_once 'Fila.php';
 
+// --- Carregamento do Modelo ---
+// Os parâmetros da simulação são carregados de um arquivo externo .json.
+$modeloJson = file_get_contents('modelo.json');
+$modelo = json_decode($modeloJson);
+if (!$modelo) {
+    die("Erro: Não foi possível carregar o arquivo modelo.json");
+}
+
 // --- Parâmetros da Simulação ---
-const TOTAL_RANDOMS = 100000;
-const TEMPO_CHEGADA_INICIAL = 1.5;
-
-// Fila 1 (G/G/2/3)
-const F1_SERVERS = 2;
-const F1_CAPACITY = 3;
-const F1_MIN_ARRIVAL = 1.0;
-const F1_MAX_ARRIVAL = 4.0;
-const F1_MIN_SERVICE = 3.0;
-const F1_MAX_SERVICE = 4.0;
-
-// Fila 2 (G/G/1/5)
-const F2_SERVERS = 1;
-const F2_CAPACITY = 5;
-const F2_MIN_SERVICE = 2.0;
-const F2_MAX_SERVICE = 3.0;
-const F2_MIN_ARRIVAL = 0.0;
-const F2_MAX_ARRIVAL = 0.0;
+// As variáveis de controle são extraídas do objeto do modelo carregado.
+$totalRandoms = $modelo->config->total_randoms;
+$tempoChegadaInicial = $modelo->config->initial_time;
+$minArrivalGlobal = $modelo->arrivals->min_arrival;
+$maxArrivalGlobal = $modelo->arrivals->max_arrival;
+$initialTargetQueueId = $modelo->arrivals->target_queue_id;
+$routingRules = $modelo->routing;
 
 // --- Inicialização do Simulador ---
 mt_srand(12345);
 $relogioGlobal = 0.0;
 $randomsUtilizados = 0;
-
 $escalonador = new Escalonador();
-$fila1 = new Fila(F1_SERVERS, F1_CAPACITY, F1_MIN_ARRIVAL, F1_MAX_ARRIVAL, F1_MIN_SERVICE, F1_MAX_SERVICE);
-$fila2 = new Fila(F2_SERVERS, F2_CAPACITY, F2_MIN_ARRIVAL, F2_MAX_ARRIVAL, F2_MIN_SERVICE, F2_MAX_SERVICE);
 
-$escalonador->insert(new Evento(TEMPO_CHEGADA_INICIAL, 'CHEGADA'), TEMPO_CHEGADA_INICIAL);
+// As filas são instanciadas dinamicamente com base na configuração do modelo.
+$filas = [];
+foreach ($modelo->queues as $q_data) {
+    $filas[$q_data->id] = new Fila($q_data->id, $q_data->servers, $q_data->capacity, $q_data->min_service, $q_data->max_service);
+}
+
+// O primeiro evento de chegada é inserido no escalonador.
+// Esta chamada estava correta.
+$escalonador->insert(new Evento($tempoChegadaInicial, 'CHEGADA', $initialTargetQueueId), $tempoChegadaInicial);
 
 // --- Funções de Tratamento de Eventos ---
-function handleArrival(Fila &$fila1, Escalonador &$escalonador, float $relogioGlobal, int &$randomsUtilizados) {
-    if ($fila1->Status() < $fila1->Capacity()) {
-        $fila1->In();
-        if ($fila1->Status() <= $fila1->Servers()) {
-            $tempoServico = $fila1->generateServiceTime();
-            $randomsUtilizados++;
-            $tempoPassagem = $relogioGlobal + $tempoServico;
-            $escalonador->insert(new Evento($tempoPassagem, 'PASSAGEM'), $tempoPassagem);
-        }
-    } else {
-        $fila1->addLoss();
-    }
-    $tempoProximaChegada = $fila1->generateArrivalTime();
-    $randomsUtilizados++;
-    $tempoChegada = $relogioGlobal + $tempoProximaChegada;
-    $escalonador->insert(new Evento($tempoChegada, 'CHEGADA'), $tempoChegada);
-}
 
-function handlePassage(Fila &$fila1, Fila &$fila2, Escalonador &$escalonador, float $relogioGlobal, int &$randomsUtilizados) {
-    $fila1->Out();
-    if ($fila1->Status() >= $fila1->Servers()) {
-        $tempoServico = $fila1->generateServiceTime();
-        $randomsUtilizados++;
-        $tempoPassagem = $relogioGlobal + $tempoServico;
-        $escalonador->insert(new Evento($tempoPassagem, 'PASSAGEM'), $tempoPassagem);
-    }
-    if ($fila2->Status() < $fila2->Capacity()) {
-        $fila2->In();
-        if ($fila2->Status() <= $fila2->Servers()) {
-            $tempoServico = $fila2->generateServiceTime();
+/**
+ * Processa a chegada de um cliente a uma determinada fila.
+ * Se houver capacidade, o cliente entra na fila e, se houver um servidor livre, sua saída é agendada.
+ * Caso contrário, é registrada uma perda.
+ */
+function handleArrival(Fila &$fila, Escalonador &$escalonador, float $relogioGlobal, int &$randomsUtilizados) {
+    if (!$fila->isCapacityFull()) {
+        $fila->In();
+        if ($fila->Status() <= $fila->Servers()) {
+            $tempoServico = $fila->generateServiceTime();
             $randomsUtilizados++;
             $tempoSaida = $relogioGlobal + $tempoServico;
-            $escalonador->insert(new Evento($tempoSaida, 'SAIDA'), $tempoSaida);
+            // CORRIGIDO: A ordem dos parâmetros agora é (tempo, tipo, id_fila)
+            $escalonador->insert(new Evento($tempoSaida, 'SAIDA', $fila->getId()), $tempoSaida);
         }
     } else {
-        $fila2->addLoss();
+        $fila->addLoss();
     }
 }
 
-function handleDeparture(Fila &$fila2, Escalonador &$escalonador, float $relogioGlobal, int &$randomsUtilizados) {
-    $fila2->Out();
-    if ($fila2->Status() >= $fila2->Servers()) {
-        $tempoServico = $fila2->generateServiceTime();
+/**
+ * Processa a saída de um cliente de uma fila.
+ * O cliente liberado é roteado para seu próximo destino (outra fila ou a saída do sistema).
+ * Se houver mais clientes na fila, a saída do próximo é agendada.
+ */
+function handleDeparture(Fila &$filaOrigem, array &$todasAsFilas, object $routingRules, Escalonador &$escalonador, float $relogioGlobal, int &$randomsUtilizados) {
+    $filaOrigem->Out();
+
+    if ($filaOrigem->Status() >= $filaOrigem->Servers()) {
+        $tempoServico = $filaOrigem->generateServiceTime();
         $randomsUtilizados++;
         $tempoSaida = $relogioGlobal + $tempoServico;
-        $escalonador->insert(new Evento($tempoSaida, 'SAIDA'), $tempoSaida);
+        // CORRIGIDO: A ordem dos parâmetros agora é (tempo, tipo, id_fila)
+        $escalonador->insert(new Evento($tempoSaida, 'SAIDA', $filaOrigem->getId()), $tempoSaida);
+    }
+    
+    // Define o destino do cliente que acabou de ser atendido.
+    $idOrigem = (string) $filaOrigem->getId();
+    if (isset($routingRules->$idOrigem)) {
+        $rand = Fila::generateRandomFloat(0, 1);
+        $randomsUtilizados++;
+        $probAcumulada = 0.0;
+
+        foreach ($routingRules->$idOrigem as $rota) {
+            $probAcumulada += $rota->probability;
+            if ($rand <= $probAcumulada) {
+                if ($rota->target_queue_id !== 'SAIDA') {
+                    $filaDestino = $todasAsFilas[$rota->target_queue_id];
+                    handleArrival($filaDestino, $escalonador, $relogioGlobal, $randomsUtilizados);
+                }
+                break;
+            }
+        }
     }
 }
 
 // --- Loop Principal da Simulação ---
-while ($randomsUtilizados < TOTAL_RANDOMS &&!$escalonador->isEmpty()) {
+while ($randomsUtilizados < $totalRandoms && !$escalonador->isEmpty()) {
     /** @var Evento $eventoAtual */
     $eventoAtual = $escalonador->extract();
     $tempoDelta = $eventoAtual->tempo - $relogioGlobal;
+    
+    // Avança o relógio e acumula os tempos de estado para todas as filas.
     if ($tempoDelta > 0) {
-        $fila1->accumulateTime($tempoDelta);
-        $fila2->accumulateTime($tempoDelta);
+        foreach ($filas as $fila) {
+            $fila->accumulateTime($tempoDelta);
+        }
     }
     $relogioGlobal = $eventoAtual->tempo;
+    
+    // Obtém a fila associada ao evento atual para processamento.
+    $filaDoEvento = $filas[$eventoAtual->id_fila];
+
     switch ($eventoAtual->tipo) {
         case 'CHEGADA':
-            handleArrival($fila1, $escalonador, $relogioGlobal, $randomsUtilizados);
+            handleArrival($filaDoEvento, $escalonador, $relogioGlobal, $randomsUtilizados);
+
+            // Agenda a próxima chegada de um cliente externo ao sistema.
+            $tempoProximaChegada = Fila::generateRandomFloat($minArrivalGlobal, $maxArrivalGlobal);
+            $randomsUtilizados++;
+            $tempoChegada = $relogioGlobal + $tempoProximaChegada;
+            // CORRIGIDO: A ordem dos parâmetros agora é (tempo, tipo, id_fila)
+            $escalonador->insert(new Evento($tempoChegada, 'CHEGADA', $initialTargetQueueId), $tempoChegada);
             break;
-        case 'PASSAGEM':
-            handlePassage($fila1, $fila2, $escalonador, $relogioGlobal, $randomsUtilizados);
-            break;
+
         case 'SAIDA':
-            handleDeparture($fila2, $escalonador, $relogioGlobal, $randomsUtilizados);
+            handleDeparture($filaDoEvento, $filas, $routingRules, $escalonador, $relogioGlobal, $randomsUtilizados);
             break;
     }
 }
@@ -116,17 +138,22 @@ function printReport(string $title, Fila $fila, float $relogioGlobal) {
     echo sprintf("%-10s | %-25s | %-20s\n", "Estado", "Tempo Acumulado", "Probabilidade (%)");
     echo "-----------------------------------------------------------------\n";
     $temposAcumulados = $fila->getTimes();
+    ksort($temposAcumulados);
     foreach ($temposAcumulados as $estado => $tempo) {
-        $probabilidade = ($relogioGlobal > 0)? ($tempo / $relogioGlobal) * 100 : 0;
-        echo sprintf("%-10d | %-25.4f | %-20.4f\n", $estado, $tempo, $probabilidade);
+        if ($tempo > 0.00001) {
+            $probabilidade = ($relogioGlobal > 0)? ($tempo / $relogioGlobal) * 100 : 0;
+            echo sprintf("%-10d | %-25.4f | %-20.4f\n", $estado, $tempo, $probabilidade);
+        }
     }
     echo "-----------------------------------------------------------------\n";
     echo sprintf("Total de Perdas na Fila: %d\n", $fila->getLoss());
     echo "=================================================================\n\n";
 }
 
-printReport("Resultados para Fila 1 (G/G/2/3)", $fila1, $relogioGlobal);
-printReport("Resultados para Fila 2 (G/G/1/5)", $fila2, $relogioGlobal);
+// Gera um relatório individual para cada fila definida no modelo.
+foreach ($filas as $id => $fila) {
+    printReport("Resultados para Fila " . $id, $fila, $relogioGlobal);
+}
 
 echo "-----------------------------------------------------------------\n";
 echo sprintf("Tempo Global da Simulação: %.4f\n", $relogioGlobal);

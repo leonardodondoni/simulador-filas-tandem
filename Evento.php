@@ -17,14 +17,20 @@ class Evento
     public string $tipo;
 
     /**
+     * @var int Identificador para a fila associada ao evento.
+     */
+    public int $id_fila; 
+
+    /**
      * Construtor da classe Evento.
      *
      * @param float $tempo
      * @param string $tipo
      */
-    public function __construct(float $tempo, string $tipo)
+    public function __construct(float $tempo, string $tipo, int $id_fila)
     {
         $this->tempo = $tempo;
         $this->tipo = $tipo;
+        $this->id_fila = $id_fila;
     }
 }

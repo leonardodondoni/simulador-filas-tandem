@@ -1,0 +1,49 @@
+{
+    "config": {
+      "total_randoms": 100000,
+      "initial_time": 2.0
+    },
+    "queues": [
+      {
+        "id": 1,
+        "servers": 1,
+        "capacity": null,
+        "min_service": 1.0,
+        "max_service": 2.0
+      },
+      {
+        "id": 2,
+        "servers": 2,
+        "capacity": 5,
+        "min_service": 4.0,
+        "max_service": 6.0
+      },
+      {
+        "id": 3,
+        "servers": 2,
+        "capacity": 10,
+        "min_service": 5.0,
+        "max_service": 15.0
+      }
+    ],
+    "arrivals": {
+      "target_queue_id": 1,
+      "min_arrival": 2.0,
+      "max_arrival": 4.0
+    },
+    "routing": {
+      "1": [
+        { "target_queue_id": 2, "probability": 0.8 },
+        { "target_queue_id": 3, "probability": 0.2 }
+      ],
+      "2": [
+        { "target_queue_id": "SAIDA", "probability": 0.2 },
+        { "target_queue_id": 3, "probability": 0.5 },
+        { "target_queue_id": 1, "probability": 0.3 }
+      ],
+      "3": [
+        { "target_queue_id": "SAIDA", "probability": 0.3 },
+        { "target_queue_id": 2, "probability": 0.7 }
+      ]
+    }
+  }
